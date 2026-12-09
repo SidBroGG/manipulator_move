@@ -168,8 +168,103 @@ def manual_control(
         hw.move_to(new_pose, move_t)
 
 
+def _preview_move_time(
+    pose_from: Dict[str, float],
+    pose_to: Dict[str, float],
+    min_time: float = 0.4,
+    max_time: float = 1.5,
+) -> float:
+    """Вычисляет плавное время перемещения для предпросмотра по максимальному изменению угла."""
+    max_delta = max(abs(pose_to[j] - pose_from[j]) for j in JOINT_ORDER)
+    if max_delta <= 1e-6:
+        return 0.0
+    return max(min_time, min(max_time, max_delta / 60.0))
+
+
+def _edit_single_joint(
+    cfg: Dict[str, Any],
+    hw: ManipulatorHardware,
+    pose: Dict[str, float],
+    joint: str,
+) -> None:
+    """Запрашивает новый угол оси и плавно перемещает к нему манипулятор."""
+    lo, hi = get_joint_limits(cfg, joint)
+    val = prompt_float(
+        f"  {JOINT_LABELS[joint]} ({lo}..{hi}°)",
+        round(pose[joint], 1),
+    )
+    clamped = clamp_angle(cfg, joint, val)
+    if clamped != val:
+        print(f"  Ограничено программным лимитом до {clamped:.1f}°.")
+    pose[joint] = clamped
+
+    move_t = _preview_move_time(hw.current_pose, pose)
+    if move_t > 0.0:
+        print(f"  Плавное перемещение ({move_t:.2f}с)...")
+        hw.move_to(pose, move_t)
+
+
+def edit_waypoint(
+    cfg: Dict[str, Any],
+    hw: ManipulatorHardware,
+    waypoints: List[Dict[str, Any]],
+    idx: int,
+    wp_path: str,
+) -> None:
+    """Интерактивное редактирование точки с плавным предпросмотром положения в реальном времени."""
+    wp = waypoints[idx]
+    new_name = wp["name"]
+    new_pose = dict(wp["pose"])
+    new_move = float(wp["move_time"])
+    new_wait = float(wp["wait_time"])
+
+    init_t = max(
+        0.5,
+        new_move if new_move > 0.0 else float(cfg["motion"]["default_move_time"]),
+    )
+    print(f"\nПлавное перемещение к точке '{new_name}' за {init_t:.2f}с...")
+    hw.move_to(new_pose, init_t)
+
+    while True:
+        print(f"\n=== Редактирование '{new_name}' ===")
+        print(f"Положение (реальное время): {format_pose(hw.current_pose)}")
+        for i, joint in enumerate(JOINT_ORDER, start=1):
+            lo, hi = get_joint_limits(cfg, joint)
+            print(f"  {i}. {JOINT_LABELS[joint]} ({lo}..{hi}°): {new_pose[joint]:.1f}°")
+        print(f"  Время перемещения: {new_move:.2f}с | Ожидание: {new_wait:.2f}с")
+        print(
+            "Команды: 1-5 — изменить ось (сразу двигает манипулятор), a — все оси подряд,\n"
+            "         n — название, t — время, s — сохранить, q — отмена"
+        )
+
+        sub = input("Выбор: ").strip().lower()
+        if sub in ("1", "2", "3", "4", "5"):
+            _edit_single_joint(cfg, hw, new_pose, JOINT_ORDER[int(sub) - 1])
+        elif sub == "a":
+            for joint in JOINT_ORDER:
+                _edit_single_joint(cfg, hw, new_pose, joint)
+        elif sub == "n":
+            entered = input(f"  Название [{new_name}]: ").strip()
+            if entered:
+                new_name = entered
+        elif sub == "t":
+            new_move = prompt_float("  Время перемещения (сек)", new_move, min_val=0.0)
+            new_wait = prompt_float("  Время ожидания (сек)", new_wait, min_val=0.0)
+        elif sub == "s":
+            waypoints[idx] = make_waypoint(cfg, new_name, new_pose, new_move, new_wait)
+            save_waypoints(waypoints, wp_path)
+            print("Точка обновлена.")
+            return
+        elif sub in ("q", "x", "exit"):
+            print("Редактирование отменено.")
+            return
+        else:
+            print("Неизвестная команда.")
+
+
 def manage_waypoints(
     cfg: Dict[str, Any],
+    hw: ManipulatorHardware,
     waypoints: List[Dict[str, Any]],
     wp_path: str,
 ) -> None:
@@ -209,22 +304,7 @@ def manage_waypoints(
             save_waypoints(waypoints, wp_path)
             print(f"Удалена точка '{removed['name']}'.")
         else:
-            wp = waypoints[idx]
-            print(f"Редактирование '{wp['name']}' (Enter — оставить без изменений):")
-            new_name = input(f"  Название [{wp['name']}]: ").strip() or wp["name"]
-            new_pose = dict(wp["pose"])
-            for joint in JOINT_ORDER:
-                lo, hi = get_joint_limits(cfg, joint)
-                val = prompt_float(
-                    f"  {JOINT_LABELS[joint]} ({lo}..{hi}°)",
-                    round(new_pose[joint], 1),
-                )
-                new_pose[joint] = clamp_angle(cfg, joint, val)
-            new_move = prompt_float("  Время перемещения (сек)", wp["move_time"], min_val=0.0)
-            new_wait = prompt_float("  Время ожидания (сек)", wp["wait_time"], min_val=0.0)
-            waypoints[idx] = make_waypoint(cfg, new_name, new_pose, new_move, new_wait)
-            save_waypoints(waypoints, wp_path)
-            print("Точка обновлена.")
+            edit_waypoint(cfg, hw, waypoints, idx, wp_path)
 
 
 def move_to_waypoint(hw: ManipulatorHardware, waypoints: List[Dict[str, Any]]) -> None:
@@ -336,7 +416,7 @@ def main() -> int:
             elif choice == "2":
                 create_waypoint_interactive(cfg, hw, waypoints, args.waypoints)
             elif choice == "3":
-                manage_waypoints(cfg, waypoints, args.waypoints)
+                manage_waypoints(cfg, hw, waypoints, args.waypoints)
             elif choice == "4":
                 move_to_waypoint(hw, waypoints)
             elif choice == "5":

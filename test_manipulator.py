@@ -3,9 +3,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from config_loader import clamp_angle, get_home_pose, load_config
 from hardware import ManipulatorHardware, angle_to_pulse_us
+from main import _preview_move_time, edit_waypoint
 from waypoints import load_waypoints, make_waypoint, save_waypoints
 
 
@@ -96,6 +98,57 @@ class TestManipulator(unittest.TestCase):
             self.assertEqual(loaded[0]["wait_time"], 0.8)
             # Shoulder ограничен 120°
             self.assertEqual(loaded[1]["pose"]["shoulder"], 120.0)
+
+    def test_edit_waypoint_live_smooth_preview(self) -> None:
+        hw = ManipulatorHardware(self.cfg, simulate=True)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                wp_path = Path(tmpdir) / "waypoints.json"
+                waypoints = [
+                    make_waypoint(
+                        self.cfg,
+                        "Точка 1",
+                        {"base": 45.0, "shoulder": 60.0, "elbow": 90.0, "wrist": 90.0, "gripper": 90.0},
+                        move_time=1.0,
+                        wait_time=0.5,
+                    )
+                ]
+                save_waypoints(waypoints, wp_path)
+
+                move_calls = []
+                orig_move_to = hw.move_to
+
+                def spy_move_to(pose, move_time=None):
+                    move_calls.append((dict(pose), move_time))
+                    return orig_move_to(pose, move_time)
+
+                # Выбираем ось 2 (shoulder -> 100°), затем сохраняем (s)
+                with patch.object(hw, "move_to", side_effect=spy_move_to), patch(
+                    "builtins.input", side_effect=["2", "100", "s"]
+                ):
+                    edit_waypoint(self.cfg, hw, waypoints, 0, str(wp_path))
+
+                # 1-й вызов: плавный переход к точке при открытии редактора
+                # 2-й вызов: плавный переход при изменении shoulder в реальном времени
+                self.assertEqual(len(move_calls), 2)
+                self.assertEqual(move_calls[0][1], 1.0)
+                self.assertAlmostEqual(move_calls[1][0]["shoulder"], 100.0)
+                self.assertGreaterEqual(move_calls[1][1], 0.4)
+                self.assertAlmostEqual(hw.current_pose["shoulder"], 100.0)
+                self.assertAlmostEqual(waypoints[0]["pose"]["shoulder"], 100.0)
+        finally:
+            hw.close()
+
+    def test_preview_move_time(self) -> None:
+        p1 = {"base": 0.0, "shoulder": 60.0, "elbow": 90.0, "wrist": 90.0, "gripper": 90.0}
+        p2 = {"base": 0.0, "shoulder": 60.0, "elbow": 90.0, "wrist": 90.0, "gripper": 90.0}
+        self.assertEqual(_preview_move_time(p1, p2), 0.0)
+
+        p2["shoulder"] = 70.0
+        self.assertEqual(_preview_move_time(p1, p2), 0.4)
+
+        p2["elbow"] = 180.0
+        self.assertEqual(_preview_move_time(p1, p2), 1.5)
 
 
 if __name__ == "__main__":
