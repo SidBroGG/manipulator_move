@@ -1,0 +1,62 @@
+{
+  "base": {
+    "name": "Поворотная база (NEMA 17 + A4988)",
+    "step_gpio": 17,
+    "dir_gpio": 27,
+    "MICROSTEP": 1,
+    "steps_per_rev": 200,
+    "gear_ratio": 1.0,
+    "invert_dir": false,
+    "min_angle": -90.0,
+    "max_angle": 90.0,
+    "home_angle": 0.0,
+    "step_pulse_us": 10
+  },
+  "servos": {
+    "shoulder": {
+      "name": "Shoulder B (PDI-6221MG)",
+      "gpio": 19,
+      "max_angle": 120.0,
+      "min_angle": 0.0,
+      "soft_max_angle": 120.0,
+      "min_us": 500,
+      "max_us": 2500,
+      "home_angle": 60.0
+    },
+    "elbow": {
+      "name": "Elbow (MG996R)",
+      "gpio": 13,
+      "max_angle": 180.0,
+      "min_angle": 0.0,
+      "soft_max_angle": 180.0,
+      "min_us": 500,
+      "max_us": 2500,
+      "home_angle": 90.0
+    },
+    "wrist": {
+      "name": "Wrist Pitch (MG996R)",
+      "gpio": 6,
+      "max_angle": 180.0,
+      "min_angle": 0.0,
+      "soft_max_angle": 180.0,
+      "min_us": 500,
+      "max_us": 2500,
+      "home_angle": 90.0
+    },
+    "gripper": {
+      "name": "Gripper Jaw (MG90S)",
+      "gpio": 22,
+      "max_angle": 180.0,
+      "min_angle": 0.0,
+      "soft_max_angle": 180.0,
+      "min_us": 500,
+      "max_us": 2500,
+      "home_angle": 90.0
+    }
+  },
+  "motion": {
+    "update_hz": 50,
+    "default_move_time": 1.5,
+    "default_wait_time": 0.5
+  }
+}
